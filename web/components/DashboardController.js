@@ -22,7 +22,7 @@ export class DashboardController {
      */
     constructor(config) {
         this.config = {
-            apiBaseUrl: config.apiBaseUrl || 'http://127.0.0.1:8000',
+            apiBaseUrl: config.apiBaseUrl || 'http://127.0.0.1:8002',
             symbol: config.symbol || 'BTCUSDT',
             refreshInterval: config.refreshInterval || 30000, // 30 seconds
             timeframes: config.timeframes || ['1m', '1w', '1d', '4h'],

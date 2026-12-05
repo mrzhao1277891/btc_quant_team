@@ -39,7 +39,7 @@ describe('DashboardController', () => {
   let mockDataFetcher;
   
   const mockConfig = {
-    apiBaseUrl: 'http://127.0.0.1:8000',
+    apiBaseUrl: 'http://127.0.0.1:8002',
     refreshInterval: 30000,
     timeframes: ['1m', '1w', '1d', '4h'],
     cards: [
@@ -107,7 +107,7 @@ describe('DashboardController', () => {
 
   describe('constructor', () => {
     test('initializes with correct configuration', () => {
-      expect(controller.config.apiBaseUrl).toBe('http://127.0.0.1:8000');
+      expect(controller.config.apiBaseUrl).toBe('http://127.0.0.1:8002');
       expect(controller.config.refreshInterval).toBe(30000);
       expect(controller.config.timeframes).toEqual(['1m', '1w', '1d', '4h']);
       expect(controller.config.cards).toHaveLength(1);
@@ -115,7 +115,7 @@ describe('DashboardController', () => {
 
     test('initializes with default configuration', () => {
       const defaultController = new DashboardController({});
-      expect(defaultController.config.apiBaseUrl).toBe('http://127.0.0.1:8000');
+      expect(defaultController.config.apiBaseUrl).toBe('http://127.0.0.1:8002');
       expect(defaultController.config.refreshInterval).toBe(30000);
       expect(defaultController.config.timeframes).toEqual(['1m', '1w', '1d', '4h']);
     });
@@ -471,11 +471,11 @@ describe('DashboardController', () => {
     test('getConfig returns copy of configuration', () => {
       const config = controller.getConfig();
 
-      expect(config.apiBaseUrl).toBe('http://127.0.0.1:8000');
+      expect(config.apiBaseUrl).toBe('http://127.0.0.1:8002');
       
       // Verify it's a copy, not reference
       config.apiBaseUrl = 'http://different.url';
-      expect(controller.config.apiBaseUrl).toBe('http://127.0.0.1:8000');
+      expect(controller.config.apiBaseUrl).toBe('http://127.0.0.1:8002');
     });
   });
 

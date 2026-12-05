@@ -202,7 +202,7 @@ const macdCardConfig = {
  * Requirements: 7.1, 8.1
  */
 const dashboardConfig = {
-    apiBaseUrl: 'http://127.0.0.1:8000',  // Backend API base URL
+    apiBaseUrl: 'http://127.0.0.1:8002',  // Backend API base URL
     refreshInterval: 30000,  // 30 seconds auto-refresh
     timeframes: ['1m', '1w', '1d', '4h'],  // Timeframes to display
     cards: [

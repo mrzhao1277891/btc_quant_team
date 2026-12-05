@@ -421,7 +421,7 @@
     (function () {
         const SYMBOL = 'BTCUSDT';          // 迁移到其他页面只改这一行
         const SYMBOL_LABEL = 'BTC';
-        const API = 'http://127.0.0.1:8000';
+        const API = 'http://127.0.0.1:8002';
         const fab = document.getElementById('trFab');
         const mask = document.getElementById('trMask');
         const listEl = document.getElementById('trList');
@@ -743,7 +743,7 @@
         // Initialize dashboard when DOM is ready
         document.addEventListener('DOMContentLoaded', async () => {
             const config = {
-                apiBaseUrl: 'http://127.0.0.1:8000',
+                apiBaseUrl: 'http://127.0.0.1:8002',
                 refreshInterval: 30000, // 30 seconds
                 timeframes: ['1m', '1w', '1d', '4h'],
                 cards: [priceCardConfig, bollCardConfig, rsiCardConfig, macdCardConfig, fibonacciCardConfig]
@@ -939,7 +939,7 @@
                     const pts = pricePoints.map(p => ({
                         price: p.price, label: p.label, type: p.type
                     }));
-                    fetch('http://127.0.0.1:8000/api/zone-snapshot', {
+                    fetch('http://127.0.0.1:8002/api/zone-snapshot', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -1090,7 +1090,7 @@
             if (!container) return;
             
             try {
-                const resp = await fetch('http://127.0.0.1:8000/api/all?limit=100&symbol=BTCUSDT');
+                const resp = await fetch('http://127.0.0.1:8002/api/all?limit=100&symbol=BTCUSDT');
                 const data = await resp.json();
                 
                 const timeframes = ['1m', '1w', '1d', '4h'];
@@ -1264,7 +1264,7 @@
                 
                 // 拉取所有周期数据并缓存
                 for (const tfCfg of tfConfigs) {
-                    const resp = await fetch(`http://127.0.0.1:8000/api/klines?timeframe=${tfCfg.key}&limit=${tfCfg.limit}&symbol=BTCUSDT`);
+                    const resp = await fetch(`http://127.0.0.1:8002/api/klines?timeframe=${tfCfg.key}&limit=${tfCfg.limit}&symbol=BTCUSDT`);
                     const result = await resp.json();
                     let tfData = result.data;
                     if (tfData) tfData = tfData.filter(d => d.dif !== null && d.dea !== null && d.macd !== null);
@@ -1491,7 +1491,7 @@
                 let html = '';
                 
                 for (const tfCfg of tfConfigs) {
-                    const resp = await fetch(`http://127.0.0.1:8000/api/klines?timeframe=${tfCfg.key}&limit=${tfCfg.limit}&symbol=BTCUSDT`);
+                    const resp = await fetch(`http://127.0.0.1:8002/api/klines?timeframe=${tfCfg.key}&limit=${tfCfg.limit}&symbol=BTCUSDT`);
                     const result = await resp.json();
                     const tfData = result.data;
                     
@@ -1703,7 +1703,7 @@
                 let html = '';
                 
                 for (const tfCfg of tfConfigs) {
-                    const resp = await fetch(`http://127.0.0.1:8000/api/klines?timeframe=${tfCfg.key}&limit=${tfCfg.limit}&symbol=BTCUSDT`);
+                    const resp = await fetch(`http://127.0.0.1:8002/api/klines?timeframe=${tfCfg.key}&limit=${tfCfg.limit}&symbol=BTCUSDT`);
                     const result = await resp.json();
                     const tfData = result.data;
                     if (!tfData || tfData.length === 0) continue;
@@ -1958,7 +1958,7 @@
             if (!container) return;
             
             try {
-                const resp = await fetch('http://127.0.0.1:8000/api/all?limit=100&symbol=BTCUSDT');
+                const resp = await fetch('http://127.0.0.1:8002/api/all?limit=100&symbol=BTCUSDT');
                 const data = await resp.json();
                 
                 const timeframes = ['1m', '1w', '1d', '4h'];
@@ -2070,7 +2070,7 @@
             if (!container) return;
             
             try {
-                const resp = await fetch('http://127.0.0.1:8000/api/all?limit=100&symbol=BTCUSDT');
+                const resp = await fetch('http://127.0.0.1:8002/api/all?limit=100&symbol=BTCUSDT');
                 const data = await resp.json();
                 
                 const timeframes = ['1m', '1w', '1d', '4h'];
@@ -2147,7 +2147,7 @@
             if (!container) return;
             
             try {
-                const resp = await fetch('http://127.0.0.1:8000/api/all?limit=100&symbol=BTCUSDT');
+                const resp = await fetch('http://127.0.0.1:8002/api/all?limit=100&symbol=BTCUSDT');
                 const data = await resp.json();
                 
                 const timeframes = ['1m', '1w', '1d', '4h'];
@@ -2217,7 +2217,7 @@
             if (!container) return;
             
             try {
-                const resp = await fetch('http://127.0.0.1:8000/api/all?limit=100&symbol=BTCUSDT');
+                const resp = await fetch('http://127.0.0.1:8002/api/all?limit=100&symbol=BTCUSDT');
                 const data = await resp.json();
                 
                 const timeframes = ['1m', '1w', '1d', '4h'];

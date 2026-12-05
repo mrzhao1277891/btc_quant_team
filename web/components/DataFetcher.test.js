@@ -11,7 +11,7 @@ const DataFetcher = require('./DataFetcher.js');
 
 describe('DataFetcher', () => {
   let fetcher;
-  const mockApiBaseUrl = 'http://127.0.0.1:8000';
+  const mockApiBaseUrl = 'http://127.0.0.1:8002';
 
   beforeEach(() => {
     fetcher = new DataFetcher(mockApiBaseUrl);

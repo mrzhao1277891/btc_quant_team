@@ -11,7 +11,7 @@
 
 export class DataFetcher {
   /**
-   * @param {string} apiBaseUrl - Base URL for the backend API (e.g., 'http://127.0.0.1:8000')
+   * @param {string} apiBaseUrl - Base URL for the backend API (e.g., 'http://127.0.0.1:8002')
    * @param {string} symbol - Trading pair symbol (default: 'BTCUSDT')
    */
   constructor(apiBaseUrl, symbol = 'BTCUSDT') {
