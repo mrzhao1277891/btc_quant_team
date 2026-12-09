@@ -63,22 +63,33 @@ def ms_to_iso(ts_ms: int) -> str:
     return dt.isoformat()
 
 
-def fetch_klines(timeframe: str, limit: int = 120, descending: bool = False, symbol: str = 'BTCUSDT') -> List[dict]:
-    """Fetch klines for a given timeframe, ordered by timestamp."""
+def fetch_klines(timeframe: str, limit: int = 120, descending: bool = False,
+                 symbol: str = 'BTCUSDT', before_ts: Optional[int] = None) -> List[dict]:
+    """Fetch klines for a given timeframe, ordered by timestamp.
+
+    before_ts: when provided, only rows with timestamp < before_ts are considered
+    (used for pagination towards older history).
+    """
     col_names = ", ".join(COLUMNS)
     order = "DESC" if descending else "ASC"
+    where = "symbol = %s AND timeframe = %s"
+    params = [symbol, timeframe]
+    if before_ts is not None:
+        where += " AND timestamp < %s"
+        params.append(int(before_ts))
     sql = f"""
         SELECT {col_names}
         FROM klines
-        WHERE symbol = %s AND timeframe = %s
+        WHERE {where}
         ORDER BY timestamp {order}
         LIMIT %s
     """
+    params.append(limit)
     rows = []
     try:
         conn = get_db()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute(sql, (symbol, timeframe, limit))
+        cursor.execute(sql, tuple(params))
         rows = cursor.fetchall()
         cursor.close()
         conn.close()
@@ -92,9 +103,10 @@ def get_klines(
     timeframe: str = Query(..., pattern="^(1m|1w|1d|4h)$"),
     limit: int = Query(60, ge=3, le=500),
     symbol: str = Query('BTCUSDT'),
+    before_ts: Optional[int] = Query(None, ge=0, description="仅返回 timestamp 小于该值的K线（向历史翻页）"),
 ):
     # Fetch most recent rows, then reverse to chronological order
-    rows = fetch_klines(timeframe, limit, descending=True, symbol=symbol)
+    rows = fetch_klines(timeframe, limit, descending=True, symbol=symbol, before_ts=before_ts)
     rows.reverse()
     data = []
     for r in rows:

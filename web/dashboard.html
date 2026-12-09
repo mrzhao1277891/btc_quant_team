@@ -24,17 +24,19 @@
         }
     </style>
     <style>
-        /* ===== K线+MACD 融合图：单周期全屏 ===== */
+        /* ===== K线+MACD 融合图：单周期全屏 / 拖动平移 ===== */
         .km-panel { position: relative; min-width: 0; }
-        .km-fs-btn {
-            position: absolute; top: 6px; right: 8px; z-index: 2;
+        .km-panel-actions { position: absolute; top: 6px; right: 8px; z-index: 2; display: flex; gap: 6px; }
+        .km-fs-btn, .km-latest-btn {
             background: rgba(15, 17, 23, 0.55); color: var(--text-secondary);
             border: 1px solid var(--border-primary); border-radius: 5px;
             padding: 1px 8px; font-size: 11px; line-height: 18px; cursor: pointer;
             opacity: 0.7; transition: opacity .15s, color .15s, border-color .15s;
         }
-        .km-panel:hover .km-fs-btn { opacity: 1; color: var(--text-primary); border-color: var(--border-hover); }
-        body.light .km-fs-btn { background: rgba(255, 255, 255, 0.8); }
+        .km-panel:hover .km-fs-btn, .km-panel:hover .km-latest-btn { opacity: 1; color: var(--text-primary); border-color: var(--border-hover); }
+        .km-latest-btn { color: #fbbf24; }
+        body.light .km-fs-btn, body.light .km-latest-btn { background: rgba(255, 255, 255, 0.8); }
+        .km-panel svg, #kmFsStage svg { touch-action: none; user-select: none; -webkit-user-select: none; }
         #kmFsOverlay {
             position: fixed; inset: 0; z-index: 10000; display: none;
             flex-direction: column; background: var(--bg-primary); color: var(--text-primary);
@@ -247,7 +249,7 @@
         <!-- Card 12: K线+MACD 融合图 -->
         <div class="card" id="klineMacdCard" style="grid-column: 1 / -1; order: -4;">
             <div class="card-header">
-                <h2 class="card-title">K线 + MACD 融合图</h2>
+                <h2 class="card-title">K线 + MACD 融合图 <span style="font-size:11px;color:var(--text-dim);font-weight:400;">拖拽平移 · 滚轮缩放 · 点击选中</span></h2>
                 <div style="display:flex; gap:8px;">
                     <button id="bollToggleBtn" class="edit-btn" style="font-size:12px;">BOLL: 显示</button>
                     <button id="emaToggleBtn" class="edit-btn" style="font-size:12px;">EMA: 显示</button>
@@ -274,6 +276,7 @@
             <div class="km-fs-actions">
                 <button id="kmFsBollBtn" class="edit-btn" style="font-size:12px;">BOLL: 显示</button>
                 <button id="kmFsEmaBtn" class="edit-btn" style="font-size:12px;">EMA: 显示</button>
+                <button id="kmFsLatestBtn" class="edit-btn" style="font-size:12px;">⟳ 回到最新</button>
                 <button id="kmFsCloseBtn" class="edit-btn" style="font-size:12px;">✕ 退出全屏 (Esc)</button>
             </div>
         </div>
@@ -1270,54 +1273,152 @@
         // ===========================
         
         const KM_TF_CONFIGS = [
-            { key: '1m', label: '月线', limit: 100 },
-            { key: '1w', label: '周线', limit: 100 },
-            { key: '1d', label: '日线', limit: 100 },
-            { key: '4h', label: '4小时', limit: 100 }
+            { key: '1m', label: '月线' },
+            { key: '1w', label: '周线' },
+            { key: '1d', label: '日线' },
+            { key: '4h', label: '4小时' }
         ];
-        const KM_FS_MAX_BARS = 500;   // 全屏时最多拉取/展示的K线根数
-        const KM_FS_BAR_SLOT = 9;     // 全屏每根K线的目标水平像素（含间隙）
+        const KM_INITIAL_BARS = 500;   // 首次加载及每次向历史翻页的根数
+        const KM_REFRESH_BARS = 120;   // 30s 刷新时合并的最新根数
+        const KM_FS_MAX_BARS = 500;    // 全屏最多展示根数
+        const KM_SMALL_MAX_BARS = 300; // 小卡滚轮缩放上限
+        const KM_MIN_BARS = 30;        // 滚轮缩放下限
+        const KM_FS_BAR_SLOT = 9;      // 全屏每根K线的目标水平像素（含间隙）
+        const KM_PRELOAD_BARS = 20;    // 距离左边界还剩多少根时自动预加载更早数据
+        const KM_FORMAT = { axis: v => v.toFixed(0), price: v => v.toLocaleString(), macdAxis: v => v.toFixed(0), macd: v => v.toFixed(0) };
 
-        let klineMacdCache = {};  // { tfKey: tfData }
+        let klineMacdCache = {};       // tf -> 升序数据
+        let klineMacdHasMore = {};     // tf -> 是否还有更早数据
+        let klineMacdLoading = {};     // tf -> 是否正在加载更早数据
         let klineMacdHighlightTs = null;  // 当前高亮的时间戳
-        let showEma = true;  // EMA显示开关
-        let showBoll = true;  // BOLL显示开关
-        let kmFullscreenTf = null;  // 当前全屏周期，null 表示未全屏
+        let showEma = true;            // EMA显示开关
+        let showBoll = true;           // BOLL显示开关
+        let kmFullscreenTf = null;     // 当前全屏周期，null 表示未全屏
         let kmFsResizeTimer = null;
-        
+        const kmFsBars = {};           // tf -> 全屏当前展示根数
+        const klineMacdView = {};      // tf -> { followLatest, endTs, bars }
+        KM_TF_CONFIGS.forEach(c => { klineMacdView[c.key] = { followLatest: true, endTs: null, bars: 100 }; });
+
+        let kmDrag = null;             // 当前拖动状态
+        let kmSuppressClick = false;   // 拖动结束后抑制一次 click
+
+        function kmView(tfKey) {
+            if (!klineMacdView[tfKey]) klineMacdView[tfKey] = { followLatest: true, endTs: null, bars: 100 };
+            return klineMacdView[tfKey];
+        }
+
+        function kmHasMacd(d) {
+            return d && d.dif !== null && d.dea !== null && d.macd !== null;
+        }
+
+        function kmMergeData(tfKey, rows) {
+            if (!rows || !rows.length) return;
+            const map = new Map();
+            for (const d of (klineMacdCache[tfKey] || [])) map.set(d.ts, d);
+            for (const d of rows) map.set(d.ts, d);
+            klineMacdCache[tfKey] = [...map.values()].sort((a, b) => a.ts - b.ts);
+        }
+
+        function kmLastIndexAtOrBefore(arr, ts) {
+            let lo = 0, hi = arr.length - 1, ans = -1;
+            while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                if (arr[mid].ts <= ts) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+            }
+            return ans;
+        }
+
+        function kmGetWindow(tfCfg, fullscreen) {
+            const all = klineMacdCache[tfCfg.key] || [];
+            const view = kmView(tfCfg.key);
+            let bars = fullscreen ? (kmFsBars[tfCfg.key] || 100) : view.bars;
+            bars = Math.max(KM_MIN_BARS, Math.min(Math.round(bars), fullscreen ? KM_FS_MAX_BARS : KM_SMALL_MAX_BARS));
+            if (all.length) bars = Math.min(bars, all.length);
+            let endIndex = all.length - 1;
+            if (!view.followLatest && view.endTs != null && all.length) {
+                const idx = kmLastIndexAtOrBefore(all, view.endTs);
+                endIndex = idx >= 0 ? idx : 0;
+            }
+            const startIndex = Math.max(0, endIndex - bars + 1);
+            return { all, view, startIndex, endIndex, count: Math.max(0, endIndex - startIndex + 1) };
+        }
+
+        function kmFmtAxisDate(ts, tfKey) {
+            const d = new Date(ts), p = n => String(n).padStart(2, '0');
+            const yy = d.getFullYear(), mm = p(d.getMonth() + 1), dd = p(d.getDate()), hh = p(d.getHours());
+            if (tfKey === '1m') return `${yy}/${mm}`;
+            if (tfKey === '4h') return `${mm}/${dd} ${hh}时`;
+            return `${yy}/${mm}/${dd}`;
+        }
+
+        function kmFmtFullDate(ts) {
+            const d = new Date(ts), p = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+        }
+
+        async function loadOlderKlineMacd(tfCfg) {
+            const tfKey = tfCfg.key;
+            if (klineMacdLoading[tfKey] || !klineMacdHasMore[tfKey]) return;
+            const cache = klineMacdCache[tfKey] || [];
+            if (!cache.length) return;
+            klineMacdLoading[tfKey] = true;
+            redrawKlineMacd();  // 显示「加载更早数据…」
+            try {
+                const resp = await fetch(`http://127.0.0.1:8002/api/klines?timeframe=${tfKey}&limit=${KM_INITIAL_BARS}&before_ts=${cache[0].ts}&symbol=BTCUSDT`);
+                const result = await resp.json();
+                const rows = (result.data || []).filter(kmHasMacd);
+                kmMergeData(tfKey, rows);
+                klineMacdHasMore[tfKey] = rows.length === KM_INITIAL_BARS;
+            } catch (e) {
+                console.error('Kline+MACD load older error:', e);
+            } finally {
+                klineMacdLoading[tfKey] = false;
+                redrawKlineMacd();
+            }
+        }
+
+        function kmMaybePreload(tfCfg, fullscreen) {
+            if (!tfCfg) return;
+            const win = kmGetWindow(tfCfg, fullscreen);
+            if (win.startIndex < KM_PRELOAD_BARS && klineMacdHasMore[tfCfg.key] && !klineMacdLoading[tfCfg.key]) {
+                loadOlderKlineMacd(tfCfg);
+            }
+        }
+
         async function renderKlineMacdChart() {
             const container = document.getElementById('klineMacdContent');
             if (!container) return;
-            
+            const initialized = Object.keys(klineMacdCache).length > 0;
             try {
-                // 拉取所有周期数据并缓存；全屏周期多拉一些，供满屏展示
                 for (const tfCfg of KM_TF_CONFIGS) {
-                    const fetchLimit = tfCfg.key === kmFullscreenTf ? KM_FS_MAX_BARS : tfCfg.limit;
-                    const resp = await fetch(`http://127.0.0.1:8002/api/klines?timeframe=${tfCfg.key}&limit=${fetchLimit}&symbol=BTCUSDT`);
+                    // 首次加载拉取一页历史；之后的 30s 刷新只合并最新数据，保留已翻到的历史区间
+                    const limit = initialized ? KM_REFRESH_BARS : KM_INITIAL_BARS;
+                    const resp = await fetch(`http://127.0.0.1:8002/api/klines?timeframe=${tfCfg.key}&limit=${limit}&symbol=BTCUSDT`);
                     const result = await resp.json();
-                    let tfData = result.data;
-                    if (tfData) tfData = tfData.filter(d => d.dif !== null && d.dea !== null && d.macd !== null);
-                    klineMacdCache[tfCfg.key] = tfData || [];
+                    const rows = (result.data || []).filter(kmHasMacd);
+                    if (initialized) {
+                        kmMergeData(tfCfg.key, rows);
+                    } else {
+                        klineMacdCache[tfCfg.key] = rows;
+                        klineMacdHasMore[tfCfg.key] = rows.length === KM_INITIAL_BARS;
+                    }
                 }
-
-                drawKlineMacdCharts(KM_TF_CONFIGS, container);
-                if (kmFullscreenTf) drawKlineMacdFullscreen();
+                redrawKlineMacd();
             } catch (e) {
                 console.error('Kline+MACD chart error:', e);
                 container.innerHTML = '<div class="loading">加载失败</div>';
             }
         }
-        
+
         function drawKlineMacdCharts(tfConfigs, container, opts = {}) {
             const fs = !!opts.fullscreen;
             let html = '';
 
             for (const tfCfg of tfConfigs) {
-                const allData = klineMacdCache[tfCfg.key];
-                if (!allData || allData.length === 0) continue;
-                const showCount = Math.min(tfCfg.limit || allData.length, allData.length);
-                const tfData = allData.slice(-showCount);
-                
+                const win = kmGetWindow(tfCfg, fs);
+                if (!win.all.length || win.count === 0) continue;
+                const tfData = win.all.slice(win.startIndex, win.endIndex + 1);
+
                 const opens = tfData.map(d => d.open);
                 const highs = tfData.map(d => d.high);
                 const lows = tfData.map(d => d.low);
@@ -1325,23 +1426,23 @@
                 const difs = tfData.map(d => d.dif);
                 const deas = tfData.map(d => d.dea);
                 const macds = tfData.map(d => d.macd);
-                
-                // 找出需要高亮的K线索引（包含高亮时间戳的那根）
+
+                // 找出需要高亮的K线索引（只在高亮时间戳落在当前视图内时生效）
                 let highlightIdx = -1;
                 if (klineMacdHighlightTs !== null) {
-                    for (let i = 0; i < tfData.length; i++) {
-                        if (tfData[i].ts <= klineMacdHighlightTs) highlightIdx = i;
-                        else break;
+                    const firstTs = tfData[0].ts, lastTs = tfData[tfData.length - 1].ts;
+                    if (klineMacdHighlightTs >= firstTs && klineMacdHighlightTs <= lastTs) {
+                        highlightIdx = kmLastIndexAtOrBefore(tfData, klineMacdHighlightTs);
                     }
                 }
-                
+
                 const li = highlightIdx >= 0 ? highlightIdx : tfData.length - 1;
-                
+
                 const W = fs ? (opts.width || 1600) : 500;
                 const H = fs ? (opts.height || 900) : 400;
                 const PL = fs ? 78 : 55, PR = fs ? 26 : 10;
                 const titleH = fs ? 34 : 25;
-                const bottomH = fs ? 52 : 43;
+                const bottomH = fs ? 84 : 58;
                 const gap1 = fs ? 16 : 10, gap2 = fs ? 20 : 14;
                 const secH = Math.max(120, H - titleH - bottomH - gap1 - gap2);
                 const klineTop = titleH, klineH = secH * 0.487;
@@ -1357,62 +1458,63 @@
                 const fInfo = fs ? 13 : 9;
                 const fHiLo = fs ? 13 : 10;
                 const fTitle = fs ? 16 : 12;
-                const infoY = H - (fs ? 10 : 4);
-                const hiLoY = H - (fs ? 32 : 16);
+                const axisY = macdTop + macdH + (fs ? 20 : 13);
+                const infoY = H - (fs ? 10 : 5);
+                const hiLoY = H - (fs ? 34 : 22);
                 const infoX = fs
                     ? [PL + 2, PL + chartW * 0.25, PL + chartW * 0.5, PL + chartW * 0.75]
                     : [PL + 2, 165, 255, 345];
-                
+
                 // 成交量刻度
                 const volumes = tfData.map(d => d.volume || 0);
                 const volMax = Math.max(...volumes, 1);
                 const toVolY = (v) => volTop + (1 - v / volMax) * volH;
-                const fmtVol = (v) => v >= 1000 ? (v/1000).toFixed(1)+'k' : v.toFixed(0);
-                
-                const priceVals = [...highs, ...lows, ...tfData.map(d=>d.boll_up).filter(v=>v!=null), ...tfData.map(d=>d.boll_dn).filter(v=>v!=null), ...tfData.map(d=>d.ema50).filter(v=>v!=null), ...tfData.map(d=>d.ema7).filter(v=>v!=null)];
+                const fmtVol = (v) => v >= 1000 ? (v / 1000).toFixed(1) + 'k' : v.toFixed(0);
+
+                const priceVals = [...highs, ...lows, ...tfData.map(d => d.boll_up).filter(v => v != null), ...tfData.map(d => d.boll_dn).filter(v => v != null), ...tfData.map(d => d.ema50).filter(v => v != null), ...tfData.map(d => d.ema7).filter(v => v != null)];
                 const pMin = Math.min(...priceVals), pMax = Math.max(...priceVals);
                 const pPad = (pMax - pMin) * 0.03;
                 const priceMin = pMin - pPad, priceMax = pMax + pPad;
                 const toPriceY = (v) => klineTop + (1 - (v - priceMin) / (priceMax - priceMin)) * klineH;
-                
+
                 const macdVals = [...difs, ...deas, ...macds, 0];
                 const mMin = Math.min(...macdVals), mMax = Math.max(...macdVals);
                 const mRange = mMax - mMin || 1;
                 const mPad = mRange * 0.1;
                 const macdMin = mMin - mPad, macdMax = mMax + mPad;
                 const toMacdY = (v) => macdTop + (1 - (v - macdMin) / (macdMax - macdMin)) * macdH;
-                
+
                 let svg = fs
-                    ? `<svg width="100%" height="100%" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="background:${CT.bg};">`
-                    : `<svg width="100%" viewBox="0 0 ${W} ${H}" style="background:${CT.bg}; border-radius:6px;">`;
-                svg += `<text x="${W/2}" y="${fs ? 23 : 16}" text-anchor="middle" fill="${CT.title}" font-size="${fTitle}" font-weight="bold">${tfCfg.label}</text>`;
-                
+                    ? `<svg data-km-tf="${tfCfg.key}" data-km-gap="${gap}" width="100%" height="100%" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="background:${CT.bg};">`
+                    : `<svg data-km-tf="${tfCfg.key}" data-km-gap="${gap}" width="100%" viewBox="0 0 ${W} ${H}" style="background:${CT.bg}; border-radius:6px;">`;
+                svg += `<text x="${W / 2}" y="${fs ? 23 : 16}" text-anchor="middle" fill="${CT.title}" font-size="${fTitle}" font-weight="bold">${tfCfg.label}</text>`;
+
                 // 高亮列背景
                 if (highlightIdx >= 0) {
                     const hx = toX(highlightIdx);
-                    svg += `<rect x="${hx - gap/2}" y="${klineTop}" width="${gap}" height="${klineH}" fill="#fbbf24" opacity="0.15"/>`;
-                    svg += `<rect x="${hx - gap/2}" y="${volTop}" width="${gap}" height="${volH}" fill="#fbbf24" opacity="0.15"/>`;
-                    svg += `<rect x="${hx - gap/2}" y="${macdTop}" width="${gap}" height="${macdH}" fill="#fbbf24" opacity="0.15"/>`;
-                    svg += `<line x1="${hx}" y1="${klineTop}" x2="${hx}" y2="${macdTop+macdH}" stroke="#fbbf24" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>`;
+                    svg += `<rect x="${hx - gap / 2}" y="${klineTop}" width="${gap}" height="${klineH}" fill="#fbbf24" opacity="0.15"/>`;
+                    svg += `<rect x="${hx - gap / 2}" y="${volTop}" width="${gap}" height="${volH}" fill="#fbbf24" opacity="0.15"/>`;
+                    svg += `<rect x="${hx - gap / 2}" y="${macdTop}" width="${gap}" height="${macdH}" fill="#fbbf24" opacity="0.15"/>`;
+                    svg += `<line x1="${hx}" y1="${klineTop}" x2="${hx}" y2="${macdTop + macdH}" stroke="#fbbf24" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>`;
                 }
-                
+
                 // ===== K线区 =====
-                svg += `<text x="${PL-4}" y="${klineTop+6}" text-anchor="end" fill="#64748b" font-size="${fAxis}">${priceMax.toFixed(0)}</text>`;
-                svg += `<text x="${PL-4}" y="${klineTop+klineH}" text-anchor="end" fill="#64748b" font-size="${fAxis}">${priceMin.toFixed(0)}</text>`;
-                
+                svg += `<text x="${PL - 4}" y="${klineTop + 6}" text-anchor="end" fill="#64748b" font-size="${fAxis}">${KM_FORMAT.axis(priceMax)}</text>`;
+                svg += `<text x="${PL - 4}" y="${klineTop + klineH}" text-anchor="end" fill="#64748b" font-size="${fAxis}">${KM_FORMAT.axis(priceMin)}</text>`;
+
                 for (let i = 0; i < tfData.length; i++) {
                     const o = opens[i], h = highs[i], l = lows[i], c = closes[i];
                     const x = toX(i);
                     const isUp = c >= o;
-                    let color = isUp ? '#22c55e' : '#ef4444';
+                    const color = isUp ? '#22c55e' : '#ef4444';
                     const dim = (highlightIdx >= 0 && i !== highlightIdx) ? '0.35' : '1';
                     svg += `<line x1="${x}" y1="${toPriceY(h)}" x2="${x}" y2="${toPriceY(l)}" stroke="${color}" stroke-width="1" opacity="${dim}"/>`;
                     const bT = toPriceY(Math.max(o, c)), bB = toPriceY(Math.min(o, c));
-                    svg += `<rect x="${x - candleW/2}" y="${bT}" width="${candleW}" height="${Math.max(1, bB - bT)}" fill="${isUp ? CT.bg : color}" stroke="${color}" stroke-width="1" opacity="${dim}"/>`;
+                    svg += `<rect x="${x - candleW / 2}" y="${bT}" width="${candleW}" height="${Math.max(1, bB - bT)}" fill="${isUp ? CT.bg : color}" stroke="${color}" stroke-width="1" opacity="${dim}"/>`;
                 }
-                
-                svg += `<line x1="${PL}" y1="${klineTop+klineH+7}" x2="${W-PR}" y2="${klineTop+klineH+7}" stroke="#334155" stroke-width="0.5"/>`;
-                
+
+                svg += `<line x1="${PL}" y1="${klineTop + klineH + 7}" x2="${W - PR}" y2="${klineTop + klineH + 7}" stroke="#334155" stroke-width="0.5"/>`;
+
                 // 通用画线函数：跳过null值，只连接有效点
                 const drawLine = (vals, stroke, width, dash) => {
                     let path = '', started = false;
@@ -1425,54 +1527,48 @@
                     const dashAttr = dash ? `stroke-dasharray="${dash}"` : '';
                     return `<path d="${path}" fill="none" stroke="${stroke}" stroke-width="${width}" opacity="0.75" ${dashAttr}/>`;
                 };
-                
+
                 // ===== 布林带（叠加在K线区）=====
-                const bup = tfData.map(d => d.boll_up);
-                const bmd = tfData.map(d => d.boll_md);
-                const bdn = tfData.map(d => d.boll_dn);
                 if (showBoll) {
-                    svg += drawLine(bup, '#f87171', 0.8);
-                    svg += drawLine(bmd, '#fb923c', 0.8, '3,2');
-                    svg += drawLine(bdn, '#fbbf24', 0.8);
+                    svg += drawLine(tfData.map(d => d.boll_up), '#f87171', 0.8);
+                    svg += drawLine(tfData.map(d => d.boll_md), '#fb923c', 0.8, '3,2');
+                    svg += drawLine(tfData.map(d => d.boll_dn), '#fbbf24', 0.8);
                 }
-                
+
                 // ===== EMA（叠加在K线区）=====
-                const e7 = tfData.map(d => d.ema7);
-                const e25 = tfData.map(d => d.ema25);
-                const e50 = tfData.map(d => d.ema50);
                 if (showEma) {
-                    svg += drawLine(e7, '#3b82f6', 1);
-                    svg += drawLine(e25, '#8b5cf6', 1);
-                    svg += drawLine(e50, '#06b6d4', 1);
+                    svg += drawLine(tfData.map(d => d.ema7), '#3b82f6', 1);
+                    svg += drawLine(tfData.map(d => d.ema25), '#8b5cf6', 1);
+                    svg += drawLine(tfData.map(d => d.ema50), '#06b6d4', 1);
                 }
-                
+
                 // ===== 成交量区 =====
-                svg += `<text x="${PL-4}" y="${volTop+6}" text-anchor="end" fill="#64748b" font-size="${fSmall}">${fmtVol(volMax)}</text>`;
-                svg += `<text x="${PL}" y="${volTop-2}" fill="#64748b" font-size="${fSmall}">VOL: ${fmtVol(volumes[li])}</text>`;
+                svg += `<text x="${PL - 4}" y="${volTop + 6}" text-anchor="end" fill="#64748b" font-size="${fSmall}">${fmtVol(volMax)}</text>`;
+                svg += `<text x="${W - PR}" y="${volTop - 2}" text-anchor="end" fill="#64748b" font-size="${fSmall}">VOL: ${fmtVol(volumes[li])}</text>`;
                 for (let i = 0; i < tfData.length; i++) {
                     const barColor = closes[i] >= opens[i] ? '#22c55e' : '#ef4444';
                     const vy = toVolY(volumes[i]);
                     const dim = (highlightIdx >= 0 && i !== highlightIdx) ? '0.25' : '0.55';
-                    svg += `<rect x="${toX(i) - candleW/2}" y="${vy}" width="${candleW}" height="${Math.max(0.5, volTop + volH - vy)}" fill="${barColor}" opacity="${dim}"/>`;
+                    svg += `<rect x="${toX(i) - candleW / 2}" y="${vy}" width="${candleW}" height="${Math.max(0.5, volTop + volH - vy)}" fill="${barColor}" opacity="${dim}"/>`;
                 }
-                svg += `<line x1="${PL}" y1="${volTop+volH}" x2="${W-PR}" y2="${volTop+volH}" stroke="#334155" stroke-width="0.5"/>`;
-                
-                svg += `<text x="${PL-4}" y="${macdTop+6}" text-anchor="end" fill="#64748b" font-size="${fSmall}">${macdMax.toFixed(0)}</text>`;
-                svg += `<text x="${PL-4}" y="${macdTop+macdH}" text-anchor="end" fill="#64748b" font-size="${fSmall}">${macdMin.toFixed(0)}</text>`;
-                svg += `<text x="${PL}" y="${macdTop-2}" fill="#64748b" font-size="${fSmall}">MACD</text>`;
-                
+                svg += `<line x1="${PL}" y1="${volTop + volH}" x2="${W - PR}" y2="${volTop + volH}" stroke="#334155" stroke-width="0.5"/>`;
+
+                // ===== MACD区 =====
+                svg += `<text x="${PL - 4}" y="${macdTop + 6}" text-anchor="end" fill="#64748b" font-size="${fSmall}">${KM_FORMAT.macdAxis(macdMax)}</text>`;
+                svg += `<text x="${PL - 4}" y="${macdTop + macdH}" text-anchor="end" fill="#64748b" font-size="${fSmall}">${KM_FORMAT.macdAxis(macdMin)}</text>`;
+                svg += `<text x="${W - PR}" y="${macdTop - 2}" text-anchor="end" fill="#64748b" font-size="${fSmall}">MACD</text>`;
+
                 const zeroY = toMacdY(0);
-                svg += `<line x1="${PL}" y1="${zeroY}" x2="${W-PR}" y2="${zeroY}" stroke="#475569" stroke-width="0.8" stroke-dasharray="3,2"/>`;
-                
+                svg += `<line x1="${PL}" y1="${zeroY}" x2="${W - PR}" y2="${zeroY}" stroke="#475569" stroke-width="0.8" stroke-dasharray="3,2"/>`;
+
                 for (let i = 0; i < tfData.length; i++) {
                     const v = macds[i];
-                    const x = toX(i) - candleW/2;
+                    const x = toX(i) - candleW / 2;
                     const barColor = v >= 0 ? '#22c55e' : '#ef4444';
                     const y1 = toMacdY(v), y2 = zeroY;
                     const dim = (highlightIdx >= 0 && i !== highlightIdx) ? '0.2' : '0.4';
-                    svg += `<rect x="${x}" y="${Math.min(y1,y2)}" width="${candleW}" height="${Math.abs(y2-y1)}" fill="${barColor}" opacity="${dim}"/>`;
+                    svg += `<rect x="${x}" y="${Math.min(y1, y2)}" width="${candleW}" height="${Math.abs(y2 - y1)}" fill="${barColor}" opacity="${dim}"/>`;
                 }
-                
                 if (tfData.length > 1) {
                     let path = `M ${toX(0)} ${toMacdY(difs[0])}`;
                     for (let i = 1; i < tfData.length; i++) path += ` L ${toX(i)} ${toMacdY(difs[i])}`;
@@ -1483,44 +1579,61 @@
                     for (let i = 1; i < tfData.length; i++) path += ` L ${toX(i)} ${toMacdY(deas[i])}`;
                     svg += `<path d="${path}" fill="none" stroke="#f59e0b" stroke-width="1.2"/>`;
                 }
-                
+
+                // ===== 时间轴（5 个日期刻度） =====
+                const fractions = [0, 0.25, 0.5, 0.75, 1];
+                const seenAxis = new Set();
+                for (let fi = 0; fi < fractions.length; fi++) {
+                    const idx = Math.round((tfData.length - 1) * fractions[fi]);
+                    if (seenAxis.has(idx)) continue;
+                    seenAxis.add(idx);
+                    const anchor = fi === 0 ? 'start' : (fi === fractions.length - 1 ? 'end' : 'middle');
+                    const x = PL + chartW * fractions[fi];
+                    svg += `<text class="km-axis-date" x="${x}" y="${axisY}" text-anchor="${anchor}" fill="#64748b" font-size="${fSmall}">${kmFmtAxisDate(tfData[idx].ts, tfCfg.key)}</text>`;
+                }
+
+                // 正在加载更早数据
+                if (klineMacdLoading[tfCfg.key]) {
+                    svg += `<text x="${PL}" y="${klineTop + (fs ? 20 : 14)}" fill="#94a3b8" font-size="${fSmall}">加载更早数据…</text>`;
+                }
+
                 // 点击目标（覆盖整列）
                 for (let i = 0; i < tfData.length; i++) {
                     const x = toX(i);
-                    svg += `<rect x="${x - gap/2}" y="${klineTop}" width="${gap}" height="${macdTop+macdH-klineTop}" fill="transparent" class="klinemacd-click" data-ts="${tfData[i].ts}" style="cursor:pointer;"/>`;
+                    svg += `<rect x="${x - gap / 2}" y="${klineTop}" width="${gap}" height="${macdTop + macdH - klineTop}" fill="transparent" class="klinemacd-click" data-ts="${tfData[i].ts}" style="cursor:pointer;"/>`;
                 }
-                
-                // 选中K线时额外显示该根的最高/最低价
+
+                // 选中K线时额外显示该根的最高/最低价和日期
                 if (highlightIdx >= 0) {
-                    svg += `<text x="${infoX[0]}" y="${hiLoY}" fill="#ef4444" font-size="${fHiLo}" font-weight="bold">高:${highs[li].toLocaleString()}</text>`;
-                    svg += `<text x="${infoX[1]}" y="${hiLoY}" fill="#22c55e" font-size="${fHiLo}" font-weight="bold">低:${lows[li].toLocaleString()}</text>`;
+                    svg += `<text x="${infoX[0]}" y="${hiLoY}" fill="#ef4444" font-size="${fHiLo}" font-weight="bold">高:${KM_FORMAT.price(highs[li])}</text>`;
+                    svg += `<text x="${infoX[1]}" y="${hiLoY}" fill="#22c55e" font-size="${fHiLo}" font-weight="bold">低:${KM_FORMAT.price(lows[li])}</text>`;
+                    svg += `<text x="${W - PR}" y="${hiLoY}" text-anchor="end" fill="#94a3b8" font-size="${fSmall}">${kmFmtFullDate(tfData[li].ts)}</text>`;
                 }
-                // 底部值：选中K线则显示该根，否则显示最新
-                svg += `<text x="${infoX[0]}" y="${infoY}" fill="#22c55e" font-size="${fInfo}">价:${closes[li].toLocaleString()}</text>`;
-                svg += `<text x="${infoX[1]}" y="${infoY}" fill="#3b82f6" font-size="${fInfo}">DIF:${difs[li].toFixed(0)}</text>`;
-                svg += `<text x="${infoX[2]}" y="${infoY}" fill="#f59e0b" font-size="${fInfo}">DEA:${deas[li].toFixed(0)}</text>`;
-                svg += `<text x="${infoX[3]}" y="${infoY}" fill="${macds[li]>=0?'#22c55e':'#ef4444'}" font-size="${fInfo}">MACD:${macds[li].toFixed(0)}</text>`;
+                // 底部值：选中K线则显示该根，否则显示最新可见K线
+                svg += `<text x="${infoX[0]}" y="${infoY}" fill="#22c55e" font-size="${fInfo}">价:${KM_FORMAT.price(closes[li])}</text>`;
+                svg += `<text x="${infoX[1]}" y="${infoY}" fill="#3b82f6" font-size="${fInfo}">DIF:${KM_FORMAT.macd(difs[li])}</text>`;
+                svg += `<text x="${infoX[2]}" y="${infoY}" fill="#f59e0b" font-size="${fInfo}">DEA:${KM_FORMAT.macd(deas[li])}</text>`;
+                svg += `<text x="${infoX[3]}" y="${infoY}" fill="${macds[li] >= 0 ? '#22c55e' : '#ef4444'}" font-size="${fInfo}">MACD:${KM_FORMAT.macd(macds[li])}</text>`;
 
                 svg += '</svg>';
-                html += fs
-                    ? svg
-                    : `<div class="km-panel" data-tf="${tfCfg.key}">${svg}<button type="button" class="km-fs-btn" data-tf="${tfCfg.key}" title="全屏放大">⤢ 全屏</button></div>`;
+
+                if (fs) {
+                    html += svg;
+                } else {
+                    const latestBtn = win.view.followLatest ? '' : `<button type="button" class="km-latest-btn" data-tf="${tfCfg.key}" title="回到最新">⟳ 最新</button>`;
+                    html += `<div class="km-panel" data-tf="${tfCfg.key}">${svg}<div class="km-panel-actions">${latestBtn}<button type="button" class="km-fs-btn" data-tf="${tfCfg.key}" title="全屏放大">⤢ 全屏</button></div></div>`;
+                }
             }
-            
+
             container.innerHTML = html || '<div class="loading">暂无数据</div>';
-            
-            // 点击事件：设置高亮时间戳并重绘
+
+            // 点击：选中/取消选中某根K线
             container.querySelectorAll('.klinemacd-click').forEach(el => {
                 el.addEventListener('click', (e) => {
+                    if (kmSuppressClick) { kmSuppressClick = false; return; }
                     const ts = parseInt(e.target.dataset.ts);
-                    // 再次点击同一个取消高亮
-                    if (klineMacdHighlightTs === ts) {
-                        klineMacdHighlightTs = null;
-                    } else {
-                        klineMacdHighlightTs = ts;
-                    }
+                    klineMacdHighlightTs = (klineMacdHighlightTs === ts) ? null : ts;
                     drawKlineMacdCharts(tfConfigs, container, opts);
-                    // 全屏里选中后，同步让小图也高亮
                     if (fs) {
                         const small = document.getElementById('klineMacdContent');
                         if (small) drawKlineMacdCharts(KM_TF_CONFIGS, small);
@@ -1528,28 +1641,138 @@
                 });
             });
 
-            // 每个周期单独全屏放大
+            // 全屏 / 回到最新
             container.querySelectorAll('.km-fs-btn').forEach(el => {
                 el.addEventListener('click', (e) => {
                     e.stopPropagation();
                     enterKlineMacdFullscreen(el.dataset.tf);
                 });
             });
+            container.querySelectorAll('.km-latest-btn').forEach(el => {
+                el.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    resetKmView(el.dataset.tf);
+                });
+            });
+
+            // 拖动平移：pointerdown 只记录起点，move/up 用 document 级监听，重绘后拖动不中断
+            container.querySelectorAll('svg[data-km-tf]').forEach(svgEl => {
+                svgEl.addEventListener('pointerdown', (e) => startKmDrag(e, svgEl, container, opts));
+            });
         }
 
-        // ===========================
-        // K线 + MACD 融合图：单周期全屏
-        // ===========================
+        function startKmDrag(e, svgEl, container, opts) {
+            if (e.button !== undefined && e.button !== 0) return;
+            const tfKey = svgEl.dataset.kmTf;
+            const tfCfg = KM_TF_CONFIGS.find(c => c.key === tfKey);
+            const all = klineMacdCache[tfKey] || [];
+            if (!tfCfg || !all.length) return;
+            const fullscreen = !!opts.fullscreen;
+            const win = kmGetWindow(tfCfg, fullscreen);
+            kmDrag = {
+                tfKey, container, opts, fullscreen,
+                gap: parseFloat(svgEl.dataset.kmGap) || 5,
+                startX: e.clientX, startY: e.clientY,
+                startEndIndex: win.endIndex,
+                snapshot: all,
+                lastEndIndex: win.endIndex,
+                moved: false
+            };
+        }
+
+        document.addEventListener('pointermove', (e) => {
+            if (!kmDrag) return;
+            const dx = e.clientX - kmDrag.startX;
+            const dy = e.clientY - kmDrag.startY;
+            if (!kmDrag.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+            kmDrag.moved = true;
+            const steps = Math.round(dx / kmDrag.gap);
+            const snap = kmDrag.snapshot;
+            const endIndex = Math.max(0, Math.min(snap.length - 1, kmDrag.startEndIndex - steps));
+            if (endIndex === kmDrag.lastEndIndex) return;
+            kmDrag.lastEndIndex = endIndex;
+            const view = kmView(kmDrag.tfKey);
+            if (endIndex >= snap.length - 1) {
+                view.followLatest = true;
+                view.endTs = null;
+            } else {
+                view.followLatest = false;
+                view.endTs = snap[endIndex].ts;
+            }
+            if (kmDrag.fullscreen) {
+                drawKlineMacdFullscreen();
+            } else {
+                const small = document.getElementById('klineMacdContent');
+                if (small) drawKlineMacdCharts(KM_TF_CONFIGS, small);
+            }
+            kmMaybePreload(KM_TF_CONFIGS.find(c => c.key === kmDrag.tfKey), kmDrag.fullscreen);
+        });
+
+        function endKmDrag() {
+            if (!kmDrag) return;
+            if (kmDrag.moved) {
+                kmSuppressClick = true;
+                setTimeout(() => { kmSuppressClick = false; }, 200);
+            }
+            kmDrag = null;
+        }
+        document.addEventListener('pointerup', endKmDrag);
+        document.addEventListener('pointercancel', endKmDrag);
+
+        function handleKmWheel(e, fullscreen) {
+            const svgEl = e.target.closest && e.target.closest('svg[data-km-tf]');
+            if (!svgEl) return;
+            const tfKey = svgEl.dataset.kmTf;
+            const tfCfg = KM_TF_CONFIGS.find(c => c.key === tfKey);
+            const all = klineMacdCache[tfKey] || [];
+            if (!tfCfg || !all.length) return;
+            e.preventDefault();
+            const view = kmView(tfKey);
+            let bars = fullscreen ? (kmFsBars[tfKey] || 100) : view.bars;
+            bars = Math.round(bars * (e.deltaY > 0 ? 1.15 : 0.87));
+            const maxBars = fullscreen ? KM_FS_MAX_BARS : KM_SMALL_MAX_BARS;
+            bars = Math.max(KM_MIN_BARS, Math.min(maxBars, bars, all.length));
+            if (fullscreen) kmFsBars[tfKey] = bars;
+            else view.bars = bars;
+            if (fullscreen) drawKlineMacdFullscreen();
+            else drawKlineMacdCharts(KM_TF_CONFIGS, document.getElementById('klineMacdContent'));
+            kmMaybePreload(tfCfg, fullscreen);
+        }
+
+        function resetKmView(tfKey) {
+            const view = kmView(tfKey);
+            view.followLatest = true;
+            view.endTs = null;
+            redrawKlineMacd();
+        }
+
         function kmFsDesiredBars(stageW) {
             const w = stageW || (window.innerWidth - 20);
             return Math.max(30, Math.min(KM_FS_MAX_BARS, Math.floor((w - 78 - 26) / KM_FS_BAR_SLOT)));
         }
 
+        function kmStageMetrics() {
+            const stage = document.getElementById('kmFsStage');
+            if (!stage) return null;
+            const cs = getComputedStyle(stage);
+            return {
+                stage,
+                W: Math.max(800, Math.floor(stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight))),
+                H: Math.max(480, Math.floor(stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)))
+            };
+        }
+
         function updateKmFsButtons() {
             const boll = document.getElementById('kmFsBollBtn');
             const ema = document.getElementById('kmFsEmaBtn');
+            const latest = document.getElementById('kmFsLatestBtn');
             if (boll) boll.textContent = showBoll ? 'BOLL: 显示' : 'BOLL: 隐藏';
             if (ema) ema.textContent = showEma ? 'EMA: 显示' : 'EMA: 隐藏';
+            if (latest) {
+                const atLatest = !kmFullscreenTf || kmView(kmFullscreenTf).followLatest;
+                latest.disabled = !!atLatest;
+                latest.style.opacity = atLatest ? '0.45' : '1';
+            }
         }
 
         function redrawKlineMacd() {
@@ -1567,48 +1790,33 @@
             if (!tfCfg || !overlay) return;
 
             kmFullscreenTf = tfKey;
+            kmFsBars[tfKey] = null;  // 每次打开按屏幕宽度重新适配根数
             overlay.classList.add('show');
             overlay.setAttribute('aria-hidden', 'false');
             updateKmFsButtons();
 
             // 点击手势内同步请求原生全屏（Safari 需要），同时用固定定位层立即铺满视口作为兜底
             if (overlay.requestFullscreen) overlay.requestFullscreen().catch(() => {});
-            requestAnimationFrame(drawKlineMacdFullscreen);
-
-            // 缓存不足时补拉，保证满屏有合适的K线根数
-            const cached = klineMacdCache[tfKey] || [];
-            if (cached.length < kmFsDesiredBars()) {
-                fetch(`http://127.0.0.1:8002/api/klines?timeframe=${tfKey}&limit=${KM_FS_MAX_BARS}&symbol=BTCUSDT`)
-                    .then(resp => resp.json())
-                    .then(result => {
-                        let tfData = result.data;
-                        if (tfData) tfData = tfData.filter(d => d.dif !== null && d.dea !== null && d.macd !== null);
-                        klineMacdCache[tfKey] = tfData || [];
-                        if (kmFullscreenTf === tfKey) drawKlineMacdFullscreen();
-                    })
-                    .catch(e => console.error('Kline+MACD fullscreen fetch error:', e));
-            }
+            requestAnimationFrame(() => {
+                const m = kmStageMetrics();
+                if (m) kmFsBars[tfKey] = kmFsDesiredBars(m.W);
+                drawKlineMacdFullscreen();
+                kmMaybePreload(tfCfg, true);
+            });
         }
 
         function drawKlineMacdFullscreen() {
             if (!kmFullscreenTf) return;
-            const stage = document.getElementById('kmFsStage');
             const tfCfg = KM_TF_CONFIGS.find(c => c.key === kmFullscreenTf);
             const data = klineMacdCache[kmFullscreenTf];
-            if (!stage || !tfCfg || !data || data.length === 0) return;
-
-            const cs = getComputedStyle(stage);
-            const W = Math.max(800, Math.floor(stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)));
-            const H = Math.max(480, Math.floor(stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)));
-            const bars = Math.min(data.length, kmFsDesiredBars(W));
-            drawKlineMacdCharts(
-                [Object.assign({}, tfCfg, { limit: bars })],
-                stage,
-                { fullscreen: true, width: W, height: H }
-            );
-
+            const m = kmStageMetrics();
+            if (!tfCfg || !m || !data || data.length === 0) return;
+            if (!kmFsBars[kmFullscreenTf]) kmFsBars[kmFullscreenTf] = kmFsDesiredBars(m.W);
+            drawKlineMacdCharts([tfCfg], m.stage, { fullscreen: true, width: m.W, height: m.H });
+            const win = kmGetWindow(tfCfg, true);
             const title = document.getElementById('kmFsTitle');
-            if (title) title.textContent = `K线 + MACD 融合图 · ${tfCfg.label} · ${bars}根`;
+            if (title) title.textContent = `K线 + MACD 融合图 · ${tfCfg.label} · ${win.count}根${win.view.followLatest ? '' : ' · 历史'}`;
+            updateKmFsButtons();
         }
 
         function exitKlineMacdFullscreen() {
@@ -1626,6 +1834,9 @@
 
         document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('kmFsCloseBtn')?.addEventListener('click', exitKlineMacdFullscreen);
+            document.getElementById('kmFsLatestBtn')?.addEventListener('click', () => {
+                if (kmFullscreenTf) resetKmView(kmFullscreenTf);
+            });
             document.getElementById('kmFsBollBtn')?.addEventListener('click', () => {
                 showBoll = !showBoll;
                 updateKmFsButtons();
@@ -1636,6 +1847,8 @@
                 updateKmFsButtons();
                 redrawKlineMacd();
             });
+            document.getElementById('klineMacdContent')?.addEventListener('wheel', (e) => handleKmWheel(e, false), { passive: false });
+            document.getElementById('kmFsStage')?.addEventListener('wheel', (e) => handleKmWheel(e, true), { passive: false });
             document.addEventListener('keydown', (e) => {
                 if (e.key === 'Escape' && kmFullscreenTf) exitKlineMacdFullscreen();
             });
